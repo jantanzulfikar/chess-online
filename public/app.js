@@ -1,3 +1,13 @@
+// Report unexpected JS errors so they show up in the server log, and tell the user.
+window.addEventListener('error', (event) => {
+  fetch('/api/client-error', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message: event.message, source: (event.filename || '') + ':' + event.lineno }) }).catch(() => {});
+  const box = document.querySelector('#registerError') || document.querySelector('#authError');
+  if (box) box.textContent = 'Terjadi error di halaman. Coba refresh (Ctrl+Shift+R).';
+});
+window.addEventListener('unhandledrejection', (event) => {
+  fetch('/api/client-error', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message: 'unhandled: ' + String(event.reason), source: 'promise' }) }).catch(() => {});
+});
+
 let socket = null;
 const tokenStorageKey = 'caturwarsToken';
 const victorySoundUrl = '/media/victory-sound.m4a';
@@ -144,9 +154,12 @@ async function completeRegistration() {
     saveSession(data);
     connect();
   } catch (error) {
-    registerError.textContent = error.message;
     // Data problem (e.g. username just got taken) -> back to the form.
+    // Switch step first: showRegisterStep() clears the error box.
     if (error.field && error.field !== 'code') showRegisterStep(1);
+    registerError.textContent = error.message;
+    const fieldInput = { username: registerUsernameInput, email: registerEmailInput, password: registerPasswordInput }[error.field];
+    if (fieldInput) fieldInput.focus();
   } finally {
     setBusy(verifyCodeBtn, false);
   }
@@ -303,6 +316,13 @@ function checkUsernameAvailability() {
       if (seq === usernameCheckSeq) setUsernameHint('', '');
     }
   }, 350);
+}
+
+// Keep error messages visible on small screens.
+for (const box of [registerError, authError]) {
+  new MutationObserver(() => {
+    if (box.textContent) box.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }).observe(box, { childList: true, characterData: true, subtree: true });
 }
 
 function setBusy(button, busy, label) {

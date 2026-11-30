@@ -119,6 +119,23 @@ const socketsByUser = new Map();
 
 app.set('trust proxy', 'loopback');
 app.use(express.json({ limit: '10kb' }));
+// Log API calls (path + status only, never bodies) to help debug user reports.
+app.use('/api', (req, res, next) => {
+  const started = Date.now();
+  res.on('finish', () => {
+    if (req.method !== 'GET' || res.statusCode >= 400) {
+      console.log('[api] ' + new Date().toISOString() + ' ' + req.method + ' ' + req.originalUrl.split('?')[0] + ' ' + res.statusCode + ' ' + (Date.now() - started) + 'ms ip=' + req.ip);
+    }
+  });
+  next();
+});
+// Client-side error reports (see window.onerror in app.js).
+app.post('/api/client-error', (req, res) => {
+  if (!rateLimited('clienterr:' + req.ip, 30, 60 * 60 * 1000)) {
+    console.log('[client-error] ' + String(req.body?.message || '').slice(0, 300) + ' @ ' + String(req.body?.source || '').slice(0, 120) + ' ua=' + String(req.get('user-agent') || '').slice(0, 120));
+  }
+  res.json({ ok: true });
+});
 app.get('/', (req, res) => res.sendFile(path.join(PUBLIC_DIR, 'landing.html')));
 app.get(['/play', '/play/'], (req, res) => res.sendFile(path.join(PUBLIC_DIR, 'index.html')));
 app.use(express.static(PUBLIC_DIR, { index: false }));

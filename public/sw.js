@@ -1,4 +1,4 @@
-const CACHE_NAME = 'catur-wars-v5';
+const CACHE_NAME = 'catur-wars-v6';
 const ASSETS = [
   '/',
   '/play',
