@@ -1434,3 +1434,34 @@ b { color: var(--gold); }
     font-size: 20px;
   }
 }
+
+
+/* --- Auth flow polish --- */
+.authBox .error { color: var(--red); font-weight: 700; }
+.fieldHint {
+  position: relative;
+  margin: -8px 0 0;
+  min-height: 16px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+}
+.fieldHint[data-tone="good"] { color: var(--mint); }
+.fieldHint[data-tone="bad"] { color: var(--red); }
+.checkRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-transform: none;
+  font-weight: 700;
+}
+.checkRow input { width: 18px; height: 18px; padding: 0; box-shadow: none; }
+.authLink {
+  position: relative;
+  justify-self: center;
+  color: var(--cyan);
+  font-size: 14px;
+  font-weight: 800;
+  text-decoration: none;
+}
+.authLink:hover { text-decoration: underline; }

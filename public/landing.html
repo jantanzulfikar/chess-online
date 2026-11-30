@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#5dbdff">
+    <meta name="description" content="Catur Wars — catur online ranked. Daftar gratis, cek player, dan lihat ranking ELO.">
+    <title>Catur Wars — Ranking &amp; Daftar</title>
+    <link rel="manifest" href="/manifest.webmanifest">
+    <link rel="icon" href="/icons/catur-wars.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="/styles.css">
+    <link rel="stylesheet" href="/landing.css">
+  </head>
+  <body class="landing">
+    <header class="lpNav">
+      <a class="lpLogo" href="/"><img src="/icons/catur-wars.svg" alt="" width="34" height="34"> Catur Wars</a>
+      <nav>
+        <a href="#cek">Cek Player</a>
+        <a href="#ranking">Ranking</a>
+        <a class="lpNavCta" href="/play">Main</a>
+      </nav>
+    </header>
+
+    <main class="lpMain">
+      <section class="lpHero">
+        <div class="lpHeroText">
+          <p class="eyebrow">Catur Online Ranked</p>
+          <h1>Battle Arena</h1>
+          <p class="lpLead">Tantang lawan real-time, kumpulkan ELO, dan naik ke puncak leaderboard. Gratis, langsung dari browser.</p>
+          <div class="lpCtas">
+            <a class="lpBtn" href="/play#register">Daftar Gratis</a>
+            <a class="lpBtn lpBtnGhost" href="/play">Sudah punya akun? Login</a>
+          </div>
+        </div>
+        <div class="lpStats" aria-live="polite">
+          <div><strong id="statPlayers">–</strong><span>Player terdaftar</span></div>
+          <div><strong id="statOnline">–</strong><span>Sedang online</span></div>
+          <div><strong id="statLive">–</strong><span>Match berjalan</span></div>
+          <div><strong id="statGames">–</strong><span>Ranked game</span></div>
+        </div>
+      </section>
+
+      <section class="lpCard" id="cek">
+        <div class="lpCardHead">
+          <div>
+            <p class="eyebrow">Cek Register</p>
+            <h2>Cek Player</h2>
+          </div>
+          <p class="lpMuted">Cek apakah username sudah terdaftar, lihat rank dan statistiknya.</p>
+        </div>
+        <form id="lookupForm" class="lpLookup">
+          <input id="lookupInput" maxlength="18" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="ketik username, mis. jokowi" aria-label="Username">
+          <button type="submit">Cek</button>
+        </form>
+        <div id="lookupResult" class="lpLookupResult hidden" aria-live="polite"></div>
+      </section>
+
+      <section class="lpCard" id="ranking">
+        <div class="lpCardHead">
+          <div>
+            <p class="eyebrow">Leaderboard</p>
+            <h2>Ranking ELO</h2>
+          </div>
+          <div class="lpFilters">
+            <input id="rankSearch" maxlength="18" autocomplete="off" placeholder="Cari player..." aria-label="Cari player">
+            <select id="rankCountry" aria-label="Filter negara">
+              <option value="">🌏 Semua negara</option>
+            </select>
+          </div>
+        </div>
+        <div class="lpTableWrap">
+          <table class="lpTable">
+            <thead>
+              <tr><th>#</th><th>Player</th><th>ELO</th><th>W / L / D</th><th>Win rate</th><th>Game</th></tr>
+            </thead>
+            <tbody id="rankBody">
+              <tr><td colspan="6" class="lpEmpty">Memuat ranking...</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="lpMuted lpFoot" id="rankFoot"></p>
+      </section>
+    </main>
+
+    <footer class="lpFooter">Catur Wars · <a href="/play">Main sekarang</a></footer>
+    <script src="/landing.js"></script>
+  </body>
+</html>

@@ -16,6 +16,9 @@ const DB_FILE = path.join(DATA_DIR, 'db.json');
 const START_ELO = 1000;
 const K_FACTOR = 32;
 const TIME_CONTROL_MS = 10 * 60 * 1000;
+const TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const USERNAME_RE = /^[a-z0-9_]{3,18}$/;
+const PUBLIC_DIR = path.join(__dirname, 'public');
 const COUNTRIES = new Set(['ID', 'MY', 'SG', 'PH', 'TH', 'VN', 'US', 'JP', 'KR', 'CN', 'IN', 'BR', 'GB', 'DE', 'FR', 'AU']);
 const BOT_LEVELS = new Set(['easy', 'medium', 'hard', 'master']);
 const PIECE_VALUES = { p: 100, n: 320, b: 330, r: 500, q: 900, k: 0 };
@@ -94,8 +97,31 @@ const rooms = new Map();
 const queue = [];
 const socketsByUser = new Map();
 
-app.use(express.json());
-app.use(express.static('public'));
+app.set('trust proxy', 'loopback');
+app.use(express.json({ limit: '10kb' }));
+app.get('/', (req, res) => res.sendFile(path.join(PUBLIC_DIR, 'landing.html')));
+app.get(['/play', '/play/'], (req, res) => res.sendFile(path.join(PUBLIC_DIR, 'index.html')));
+app.use(express.static(PUBLIC_DIR, { index: false }));
+
+// Simple in-memory rate limiter: max `limit` hits per `windowMs` per key.
+const rateBuckets = new Map();
+function rateLimited(key, limit, windowMs) {
+  const now = Date.now();
+  const bucket = (rateBuckets.get(key) || []).filter((time) => now - time < windowMs);
+  if (bucket.length >= limit) {
+    rateBuckets.set(key, bucket);
+    return true;
+  }
+  bucket.push(now);
+  rateBuckets.set(key, bucket);
+  return false;
+}
+setInterval(() => {
+  const now = Date.now();
+  for (const [key, bucket] of rateBuckets) {
+    if (!bucket.some((time) => now - time < 60 * 60 * 1000)) rateBuckets.delete(key);
+  }
+}, 10 * 60 * 1000).unref();
 
 function defaultDb() {
   return { users: {}, tokens: {} };
@@ -132,6 +158,19 @@ function normalizeUsername(username) {
   return String(username || '').trim().toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 18);
 }
 
+// Strict check for registration: reject instead of silently rewriting the name.
+function validateNewUsername(raw) {
+  const username = String(raw || '').trim().toLowerCase();
+  if (username.length < 3) return { error: 'Username minimal 3 karakter' };
+  if (username.length > 18) return { error: 'Username maksimal 18 karakter' };
+  if (!USERNAME_RE.test(username)) return { error: 'Username hanya boleh huruf, angka, dan underscore (_), tanpa spasi' };
+  return { username };
+}
+
+function findUserByUsername(username) {
+  return Object.values(db.users).find((user) => user.username === username) || null;
+}
+
 function normalizeCountry(country) {
   const code = String(country || '').trim().toUpperCase();
   return COUNTRIES.has(code) ? code : 'ID';
@@ -148,35 +187,69 @@ function verifyPassword(password, user) {
 }
 
 function tokenFor(userId) {
+  pruneTokens();
   const token = crypto.randomBytes(32).toString('hex');
-  db.tokens[token] = userId;
+  db.tokens[token] = { userId, createdAt: Date.now() };
   saveDb();
   return token;
 }
 
+function tokenEntry(token) {
+  const entry = db.tokens[String(token || '')];
+  if (!entry) return null;
+  // Legacy tokens were stored as a bare userId string.
+  if (typeof entry === 'string') return { userId: entry, createdAt: Date.now() };
+  return entry;
+}
+
 function userByToken(token) {
-  const userId = db.tokens[String(token || '')];
-  return userId ? db.users[userId] : null;
+  const entry = tokenEntry(token);
+  if (!entry) return null;
+  if (Date.now() - entry.createdAt > TOKEN_TTL_MS) {
+    delete db.tokens[String(token)];
+    saveDb();
+    return null;
+  }
+  return db.users[entry.userId] || null;
+}
+
+function pruneTokens() {
+  const now = Date.now();
+  for (const [token, entry] of Object.entries(db.tokens)) {
+    if (typeof entry === 'string') {
+      db.tokens[token] = { userId: entry, createdAt: now };
+    } else if (!db.users[entry.userId] || now - entry.createdAt > TOKEN_TTL_MS) {
+      delete db.tokens[token];
+    }
+  }
+}
+
+function bearerToken(req) {
+  const header = req.headers.authorization || '';
+  return header.startsWith('Bearer ') ? header.slice(7) : '';
 }
 
 function requireAuth(req, res, next) {
-  const header = req.headers.authorization || '';
-  const token = header.startsWith('Bearer ') ? header.slice(7) : '';
-  const user = userByToken(token);
+  const user = userByToken(bearerToken(req));
   if (!user) return res.status(401).json({ error: 'Login dulu' });
   req.user = user;
   next();
 }
 
 app.post('/api/register', (req, res) => {
-  const username = normalizeUsername(req.body.username);
+  if (rateLimited('register:' + req.ip, 10, 60 * 60 * 1000)) {
+    return res.status(429).json({ error: 'Terlalu banyak pendaftaran dari jaringan ini. Coba lagi nanti.' });
+  }
+  const checked = validateNewUsername(req.body?.username);
+  if (checked.error) return res.status(400).json({ error: checked.error, field: 'username' });
+  const { username } = checked;
   const country = normalizeCountry(req.body.country);
   const password = String(req.body.password || '');
 
-  if (username.length < 3) return res.status(400).json({ error: 'Username minimal 3 karakter' });
-  if (password.length < 6) return res.status(400).json({ error: 'Password minimal 6 karakter' });
-  if (Object.values(db.users).some((user) => user.username === username)) {
-    return res.status(409).json({ error: 'Username sudah dipakai' });
+  if (password.length < 6) return res.status(400).json({ error: 'Password minimal 6 karakter', field: 'password' });
+  if (password.length > 72) return res.status(400).json({ error: 'Password maksimal 72 karakter', field: 'password' });
+  if (findUserByUsername(username)) {
+    return res.status(409).json({ error: 'Username sudah dipakai, coba yang lain', field: 'username' });
   }
 
   const id = crypto.randomUUID();
@@ -200,23 +273,88 @@ app.post('/api/register', (req, res) => {
 });
 
 app.post('/api/login', (req, res) => {
-  const username = normalizeUsername(req.body.username);
-  const password = String(req.body.password || '');
-  const user = Object.values(db.users).find((entry) => entry.username === username);
-  if (!user || !verifyPassword(password, user)) return res.status(401).json({ error: 'Username atau password salah' });
+  const limitKey = 'login:' + req.ip;
+  const recentFails = (rateBuckets.get(limitKey) || []).filter((time) => Date.now() - time < 15 * 60 * 1000);
+  if (recentFails.length >= 20) {
+    return res.status(429).json({ error: 'Terlalu banyak percobaan login. Tunggu 15 menit.' });
+  }
+  const username = normalizeUsername(req.body?.username);
+  const password = String(req.body?.password || '');
+  if (!username || !password) return res.status(400).json({ error: 'Isi username dan password' });
+  const user = findUserByUsername(username);
+  if (!user || !verifyPassword(password, user)) {
+    rateLimited(limitKey, Infinity, 15 * 60 * 1000);
+    return res.status(401).json({ error: 'Username atau password salah' });
+  }
   res.json({ token: tokenFor(user.id), user: publicUser(user) });
+});
+
+app.post('/api/logout', (req, res) => {
+  const token = bearerToken(req);
+  if (token && db.tokens[token]) {
+    delete db.tokens[token];
+    saveDb();
+  }
+  res.json({ ok: true });
 });
 
 app.get('/api/me', requireAuth, (req, res) => {
   res.json({ user: publicUser(req.user) });
 });
 
-app.get('/api/leaderboard', (req, res) => {
-  const players = Object.values(db.users)
+app.get('/api/username-available', (req, res) => {
+  const checked = validateNewUsername(req.query.username);
+  if (checked.error) return res.json({ available: false, valid: false, reason: checked.error });
+  const taken = Boolean(findUserByUsername(checked.username));
+  res.json({
+    available: !taken,
+    valid: true,
+    username: checked.username,
+    reason: taken ? 'Username sudah dipakai' : 'Username tersedia',
+  });
+});
+
+function rankedPlayers() {
+  return Object.values(db.users)
     .map(publicUser)
     .sort((a, b) => b.elo - a.elo || b.wins - a.wins || a.username.localeCompare(b.username))
-    .slice(0, 50);
-  res.json({ players });
+    .map((player, index) => ({ ...player, rank: index + 1 }));
+}
+
+app.get('/api/leaderboard', (req, res) => {
+  const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 50));
+  const country = String(req.query.country || '').toUpperCase();
+  const query = normalizeUsername(req.query.q);
+  const all = rankedPlayers();
+  const filtered = all.filter((player) =>
+    (!COUNTRIES.has(country) || player.country === country) &&
+    (!query || player.username.includes(query)));
+  res.json({ players: filtered.slice(0, limit), total: filtered.length, totalPlayers: all.length });
+});
+
+app.get('/api/players/:username', (req, res) => {
+  const username = normalizeUsername(req.params.username);
+  const player = rankedPlayers().find((entry) => entry.username === username);
+  if (!player) return res.status(404).json({ registered: false, error: 'Player belum terdaftar' });
+  const user = findUserByUsername(username);
+  res.json({ registered: true, player: { ...player, createdAt: user.createdAt } });
+});
+
+app.get('/api/stats', (req, res) => {
+  const users = Object.values(db.users);
+  const onlineUsers = new Set();
+  for (const socket of io.sockets.sockets.values()) {
+    if (socket.data.user?.id) onlineUsers.add(socket.data.user.id);
+  }
+  let liveMatches = 0;
+  for (const room of rooms.values()) if (!room.lastResult) liveMatches += 1;
+  res.json({
+    totalPlayers: users.length,
+    onlinePlayers: onlineUsers.size,
+    rankedGames: Math.round(users.reduce((sum, user) => sum + (user.games || 0), 0) / 2),
+    liveMatches,
+    newestPlayer: users.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))[0]?.username || null,
+  });
 });
 
 function expectedScore(a, b) {

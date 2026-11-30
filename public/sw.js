@@ -1,7 +1,9 @@
-const CACHE_NAME = 'catur-wars-v1';
+const CACHE_NAME = 'catur-wars-v2';
 const ASSETS = [
   '/',
-  '/index.html',
+  '/play',
+  '/landing.css',
+  '/landing.js',
   '/styles.css',
   '/app.js',
   '/manifest.webmanifest',
@@ -26,7 +28,8 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   const request = event.request;
   if (request.method !== 'GET') return;
-  if (new URL(request.url).pathname.startsWith('/socket.io/')) return;
+  const { pathname } = new URL(request.url);
+  if (pathname.startsWith('/socket.io/') || pathname.startsWith('/api/')) return;
   event.respondWith(
     fetch(request)
       .then((response) => {

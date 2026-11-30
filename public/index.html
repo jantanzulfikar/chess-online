@@ -28,20 +28,22 @@
             </div>
           </div>
 
-          <form id="authForm" class="authBox">
+          <form id="authForm" class="authBox" novalidate>
             <p class="eyebrow">Player Login</p>
             <h2>Masuk Arena</h2>
             <label>Username <input id="usernameInput" maxlength="18" autocomplete="username" placeholder="jz"></label>
-            <label>Password <input id="passwordInput" type="password" minlength="6" autocomplete="current-password" placeholder="password"></label>
+            <label>Password <input id="passwordInput" type="password" autocomplete="current-password" placeholder="password"></label>
             <button id="loginBtn" type="submit">Start Game</button>
             <button id="showRegisterBtn" class="secondary" type="button">Buat Player Baru</button>
-            <p id="authError" class="error"></p>
+            <p id="authError" class="error" role="alert"></p>
+            <a class="authLink" href="/">← Lihat ranking &amp; cek player</a>
           </form>
 
-          <form id="registerForm" class="authBox hidden">
+          <form id="registerForm" class="authBox hidden" novalidate>
             <p class="eyebrow">New Challenger</p>
             <h2>Buat Akun</h2>
-            <label>Username <input id="registerUsernameInput" maxlength="18" autocomplete="username" placeholder="nama player"></label>
+            <label>Username <input id="registerUsernameInput" maxlength="18" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="nama_player"></label>
+            <p id="usernameHint" class="fieldHint">3–18 karakter: huruf, angka, atau _</p>
             <label>Asal Negara
               <select id="registerCountryInput" autocomplete="country-name">
                 <option value="ID">🇮🇩 Indonesia</option>
@@ -62,10 +64,12 @@
                 <option value="AU">🇦🇺 Australia</option>
               </select>
             </label>
-            <label>Password <input id="registerPasswordInput" type="password" minlength="6" autocomplete="new-password" placeholder="minimal 6 karakter"></label>
+            <label>Password <input id="registerPasswordInput" type="password" maxlength="72" autocomplete="new-password" placeholder="minimal 6 karakter"></label>
+            <label>Ulangi Password <input id="registerConfirmInput" type="password" maxlength="72" autocomplete="new-password" placeholder="ketik ulang password"></label>
+            <label class="checkRow"><input id="showPasswordToggle" type="checkbox"> Tampilkan password</label>
             <button id="createAccountBtn" type="submit">Create Player</button>
-            <button id="showLoginBtn" class="secondary" type="button">Kembali Login</button>
-            <p id="registerError" class="error"></p>
+            <button id="showLoginBtn" class="secondary" type="button">Sudah punya akun? Login</button>
+            <p id="registerError" class="error" role="alert"></p>
           </form>
         </div>
       </section>

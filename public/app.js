@@ -2,7 +2,14 @@ let socket = null;
 const tokenStorageKey = 'caturwarsToken';
 const victorySoundUrl = '/media/victory-sound.m4a';
 const checkSoundUrl = '/media/check-sound.m4a';
-let token = sessionStorage.getItem(tokenStorageKey) || '';
+// Keep players logged in across tabs/restarts (migrate old sessionStorage token).
+let token = localStorage.getItem(tokenStorageKey) || sessionStorage.getItem(tokenStorageKey) || '';
+if (token) {
+  localStorage.setItem(tokenStorageKey, token);
+  sessionStorage.removeItem(tokenStorageKey);
+}
+let usernameCheckTimer = null;
+let usernameCheckSeq = 0;
 let me = null;
 let myColor = 'spectator';
 let state = null;
@@ -26,6 +33,11 @@ const passwordInput = document.querySelector('#passwordInput');
 const registerUsernameInput = document.querySelector('#registerUsernameInput');
 const registerCountryInput = document.querySelector('#registerCountryInput');
 const registerPasswordInput = document.querySelector('#registerPasswordInput');
+const registerConfirmInput = document.querySelector('#registerConfirmInput');
+const showPasswordToggle = document.querySelector('#showPasswordToggle');
+const usernameHint = document.querySelector('#usernameHint');
+const createAccountBtn = document.querySelector('#createAccountBtn');
+const loginBtn = document.querySelector('#loginBtn');
 const showRegisterBtn = document.querySelector('#showRegisterBtn');
 const showLoginBtn = document.querySelector('#showLoginBtn');
 const authError = document.querySelector('#authError');
@@ -118,45 +130,119 @@ async function api(path, body) {
     },
     body: body ? JSON.stringify(body) : undefined,
   });
-  const data = await response.json();
+  let data = {};
+  try {
+    data = await response.json();
+  } catch {
+    throw new Error('Server tidak merespons dengan benar. Coba lagi.');
+  }
   if (!response.ok) throw new Error(data.error || 'Request gagal');
   return data;
 }
 
+function saveSession(data) {
+  token = data.token;
+  me = data.user;
+  localStorage.setItem(tokenStorageKey, token);
+  sessionStorage.removeItem(tokenStorageKey);
+  history.replaceState(null, '', '/play');
+}
+
+const USERNAME_RE = /^[a-z0-9_]{3,18}$/;
+
+function localUsernameProblem(raw) {
+  const value = raw.trim().toLowerCase();
+  if (!value) return 'Isi username dulu';
+  if (value.length < 3) return 'Username minimal 3 karakter';
+  if (!USERNAME_RE.test(value)) return 'Hanya huruf, angka, dan _ (tanpa spasi/simbol)';
+  return '';
+}
+
+function setUsernameHint(text, tone) {
+  usernameHint.textContent = text;
+  usernameHint.dataset.tone = tone || '';
+}
+
+function checkUsernameAvailability() {
+  clearTimeout(usernameCheckTimer);
+  const raw = registerUsernameInput.value;
+  const problem = localUsernameProblem(raw);
+  if (!raw.trim()) return setUsernameHint('3–18 karakter: huruf, angka, atau _', '');
+  if (problem) return setUsernameHint(problem, 'bad');
+  setUsernameHint('Mengecek username...', '');
+  const seq = ++usernameCheckSeq;
+  usernameCheckTimer = setTimeout(async () => {
+    try {
+      const result = await api('/api/username-available?username=' + encodeURIComponent(raw.trim()));
+      if (seq !== usernameCheckSeq) return;
+      setUsernameHint(result.available ? '✓ ' + result.username + ' tersedia' : '✗ ' + result.reason, result.available ? 'good' : 'bad');
+    } catch {
+      if (seq === usernameCheckSeq) setUsernameHint('', '');
+    }
+  }, 350);
+}
+
+function setBusy(button, busy, label) {
+  if (!button.dataset.label) button.dataset.label = button.textContent;
+  button.disabled = busy;
+  button.textContent = busy ? label : button.dataset.label;
+}
+
 async function login() {
   authError.textContent = '';
+  if (!usernameInput.value.trim() || !passwordInput.value) {
+    authError.textContent = 'Isi username dan password';
+    return;
+  }
+  setBusy(loginBtn, true, 'Masuk...');
   try {
-    const payload = {
+    const data = await api('/api/login', {
       username: usernameInput.value,
       password: passwordInput.value,
-    };
-    const data = await api('/api/login', payload);
-    token = data.token;
-    me = data.user;
-    sessionStorage.setItem(tokenStorageKey, token);
-    localStorage.removeItem(tokenStorageKey);
+    });
+    passwordInput.value = '';
+    saveSession(data);
     connect();
   } catch (error) {
     authError.textContent = error.message;
+  } finally {
+    setBusy(loginBtn, false);
   }
 }
 
 async function registerAccount() {
   registerError.textContent = '';
+  const problem = localUsernameProblem(registerUsernameInput.value);
+  if (problem) {
+    registerError.textContent = problem;
+    registerUsernameInput.focus();
+    return;
+  }
+  if (registerPasswordInput.value.length < 6) {
+    registerError.textContent = 'Password minimal 6 karakter';
+    registerPasswordInput.focus();
+    return;
+  }
+  if (registerPasswordInput.value !== registerConfirmInput.value) {
+    registerError.textContent = 'Konfirmasi password tidak sama';
+    registerConfirmInput.focus();
+    return;
+  }
+  setBusy(createAccountBtn, true, 'Membuat akun...');
   try {
-    const payload = {
-      username: registerUsernameInput.value,
+    const data = await api('/api/register', {
+      username: registerUsernameInput.value.trim(),
       country: registerCountryInput.value,
       password: registerPasswordInput.value,
-    };
-    const data = await api('/api/register', payload);
-    token = data.token;
-    me = data.user;
-    sessionStorage.setItem(tokenStorageKey, token);
-    localStorage.removeItem(tokenStorageKey);
+    });
+    registerPasswordInput.value = '';
+    registerConfirmInput.value = '';
+    saveSession(data);
     connect();
   } catch (error) {
     registerError.textContent = error.message;
+  } finally {
+    setBusy(createAccountBtn, false);
   }
 }
 
@@ -185,7 +271,15 @@ function connect() {
   if (socket) socket.disconnect();
 
   socket = io({ auth: { token } });
-  socket.on('connect_error', () => logout());
+  // Only drop the session when the server rejects the token; network blips
+  // (server restart, flaky mobile data) should just let socket.io retry.
+  socket.on('connect_error', (error) => {
+    if (error?.message === 'unauthorized') logout();
+    else roleBadge.textContent = 'Menyambung ulang...';
+  });
+  socket.on('connect', () => {
+    if (roleBadge.textContent === 'Menyambung ulang...' || roleBadge.textContent === 'Offline') roleBadge.textContent = 'Online';
+  });
   socket.on('me', (user) => {
     me = user;
     renderProfile();
@@ -245,6 +339,7 @@ function showGame() {
 }
 
 function logout() {
+  if (token) fetch('/api/logout', { method: 'POST', headers: { Authorization: 'Bearer ' + token } }).catch(() => {});
   sessionStorage.removeItem(tokenStorageKey);
   localStorage.removeItem(tokenStorageKey);
   token = '';
@@ -819,6 +914,12 @@ registerForm.addEventListener('submit', (event) => {
   registerAccount();
 });
 showRegisterBtn.addEventListener('click', showRegister);
+registerUsernameInput.addEventListener('input', checkUsernameAvailability);
+showPasswordToggle.addEventListener('change', () => {
+  const type = showPasswordToggle.checked ? 'text' : 'password';
+  registerPasswordInput.type = type;
+  registerConfirmInput.type = type;
+});
 showLoginBtn.addEventListener('click', showLogin);
 logoutBtn.addEventListener('click', logout);
 findMatchBtn.addEventListener('click', () => {
@@ -859,9 +960,11 @@ if (token) {
       me = data.user;
       connect();
     })
-    .catch(logout);
+    // Network failure (server restarting) -> keep the token and let socket.io retry.
+    .catch((error) => (error instanceof TypeError ? connect() : logout()));
 } else {
   logout();
+  if (location.hash === '#register') showRegister();
 }
 
 if ('serviceWorker' in navigator) {
