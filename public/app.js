@@ -42,6 +42,22 @@ const sessionNotice = document.querySelector('#sessionNotice');
 const sessionUser = document.querySelector('#sessionUser');
 const sessionUserBtn = document.querySelector('#sessionUserBtn');
 const continueSessionBtn = document.querySelector('#continueSessionBtn');
+const registerEmailInput = document.querySelector('#registerEmailInput');
+const forgotForm = document.querySelector('#forgotForm');
+const forgotInput = document.querySelector('#forgotInput');
+const forgotSubmitBtn = document.querySelector('#forgotSubmitBtn');
+const forgotMessage = document.querySelector('#forgotMessage');
+const resetForm = document.querySelector('#resetForm');
+const resetPasswordInput = document.querySelector('#resetPasswordInput');
+const resetConfirmInput = document.querySelector('#resetConfirmInput');
+const resetSubmitBtn = document.querySelector('#resetSubmitBtn');
+const resetError = document.querySelector('#resetError');
+const emailPrompt = document.querySelector('#emailPrompt');
+const emailPromptInput = document.querySelector('#emailPromptInput');
+const emailPromptBtn = document.querySelector('#emailPromptBtn');
+const emailPromptMsg = document.querySelector('#emailPromptMsg');
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+let resetToken = '';
 const showRegisterBtn = document.querySelector('#showRegisterBtn');
 const showLoginBtn = document.querySelector('#showLoginBtn');
 const authError = document.querySelector('#authError');
@@ -228,6 +244,11 @@ async function registerAccount() {
     registerUsernameInput.focus();
     return;
   }
+  if (!EMAIL_RE.test(registerEmailInput.value.trim())) {
+    registerError.textContent = 'Isi email yang valid (untuk reset password)';
+    registerEmailInput.focus();
+    return;
+  }
   if (registerPasswordInput.value.length < 6) {
     registerError.textContent = 'Password minimal 6 karakter';
     registerPasswordInput.focus();
@@ -242,6 +263,7 @@ async function registerAccount() {
   try {
     const data = await api('/api/register', {
       username: registerUsernameInput.value.trim(),
+      email: registerEmailInput.value.trim(),
       country: registerCountryInput.value,
       password: registerPasswordInput.value,
     });
@@ -256,20 +278,107 @@ async function registerAccount() {
   }
 }
 
-function showRegister() {
+function showAuthPanel(panel) {
   authError.textContent = '';
   registerError.textContent = '';
-  authForm.classList.add('hidden');
-  registerForm.classList.remove('hidden');
+  forgotMessage.textContent = '';
+  resetError.textContent = '';
+  for (const form of [authForm, registerForm, forgotForm, resetForm]) form.classList.toggle('hidden', form !== panel);
+}
+
+function showRegister() {
+  showAuthPanel(registerForm);
   registerUsernameInput.focus();
 }
 
 function showLogin() {
-  authError.textContent = '';
-  registerError.textContent = '';
-  registerForm.classList.add('hidden');
-  authForm.classList.remove('hidden');
+  showAuthPanel(authForm);
   usernameInput.focus();
+}
+
+function showForgot() {
+  showAuthPanel(forgotForm);
+  forgotInput.value = usernameInput.value;
+  forgotInput.focus();
+}
+
+function showReset() {
+  authView.classList.remove('hidden');
+  gameView.classList.add('hidden');
+  sessionNotice.classList.add('hidden');
+  showAuthPanel(resetForm);
+  resetPasswordInput.focus();
+}
+
+async function requestReset() {
+  forgotMessage.textContent = '';
+  forgotMessage.dataset.tone = '';
+  if (!forgotInput.value.trim()) {
+    forgotMessage.textContent = 'Isi username atau email dulu';
+    forgotMessage.dataset.tone = 'bad';
+    return;
+  }
+  setBusy(forgotSubmitBtn, true, 'Mengirim...');
+  try {
+    const data = await api('/api/forgot-password', { identifier: forgotInput.value.trim() });
+    forgotMessage.textContent = data.message;
+    forgotMessage.dataset.tone = 'good';
+  } catch (error) {
+    forgotMessage.textContent = error.message;
+    forgotMessage.dataset.tone = 'bad';
+  } finally {
+    setBusy(forgotSubmitBtn, false);
+  }
+}
+
+async function submitReset() {
+  resetError.textContent = '';
+  if (resetPasswordInput.value.length < 6) {
+    resetError.textContent = 'Password minimal 6 karakter';
+    return;
+  }
+  if (resetPasswordInput.value !== resetConfirmInput.value) {
+    resetError.textContent = 'Konfirmasi password tidak sama';
+    return;
+  }
+  setBusy(resetSubmitBtn, true, 'Menyimpan...');
+  try {
+    const data = await api('/api/reset-password', { token: resetToken, password: resetPasswordInput.value });
+    resetPasswordInput.value = '';
+    resetConfirmInput.value = '';
+    resetToken = '';
+    token = '';  // old session was revoked server-side
+    saveSession(data);
+    connect();
+  } catch (error) {
+    resetError.textContent = error.message;
+  } finally {
+    setBusy(resetSubmitBtn, false);
+  }
+}
+
+function renderEmailPrompt() {
+  emailPrompt.classList.toggle('hidden', !me || Boolean(me.email));
+}
+
+async function saveEmail() {
+  emailPromptMsg.textContent = '';
+  if (!EMAIL_RE.test(emailPromptInput.value.trim())) {
+    emailPromptMsg.textContent = 'Format email tidak valid';
+    emailPromptMsg.dataset.tone = 'bad';
+    return;
+  }
+  setBusy(emailPromptBtn, true, '...');
+  try {
+    const data = await api('/api/me/email', { email: emailPromptInput.value.trim() });
+    me = data.user;
+    renderEmailPrompt();
+  } catch (error) {
+    emailPromptMsg.textContent = error.message;
+    emailPromptMsg.dataset.tone = 'bad';
+  } finally {
+    setBusy(emailPromptBtn, false);
+  }
 }
 
 function connect() {
@@ -291,7 +400,7 @@ function connect() {
     if (roleBadge.textContent === 'Menyambung ulang...' || roleBadge.textContent === 'Offline') roleBadge.textContent = 'Online';
   });
   socket.on('me', (user) => {
-    me = user;
+    me = { ...me, ...user };
     renderProfile();
   });
   socket.on('role', ({ color, roomId }) => {
@@ -343,8 +452,7 @@ function showAuth() {
 function showGame() {
   authView.classList.add('hidden');
   gameView.classList.remove('hidden');
-  registerForm.classList.add('hidden');
-  authForm.classList.remove('hidden');
+  showAuthPanel(authForm);
   if (!state) renderBoard();
 }
 
@@ -381,6 +489,7 @@ function renderProfile() {
   if (!me) return;
   profileName.innerHTML = playerBadge(me);
   profileElo.textContent = me.elo;
+  renderEmailPrompt();
 }
 
 function rankTier(player) {
@@ -607,8 +716,8 @@ function renderPanel() {
 	
 	  if (state.result) {
     if (state.result.players) {
-      if (me && state.result.players.w.id === me.id) me = state.result.players.w;
-      if (me && state.result.players.b.id === me.id) me = state.result.players.b;
+      if (me && state.result.players.w.id === me.id) me = { ...me, ...state.result.players.w };
+      if (me && state.result.players.b.id === me.id) me = { ...me, ...state.result.players.b };
       renderProfile();
     }
 	  } else if (state.isCheck) {
@@ -939,6 +1048,14 @@ registerForm.addEventListener('submit', (event) => {
   registerAccount();
 });
 showRegisterBtn.addEventListener('click', showRegister);
+document.querySelector('#showForgotBtn').addEventListener('click', showForgot);
+document.querySelectorAll('.backToLogin').forEach((button) => button.addEventListener('click', () => {
+  history.replaceState(null, '', '/play');
+  showLogin();
+}));
+forgotForm.addEventListener('submit', (event) => { event.preventDefault(); requestReset(); });
+resetForm.addEventListener('submit', (event) => { event.preventDefault(); submitReset(); });
+emailPrompt.addEventListener('submit', (event) => { event.preventDefault(); saveEmail(); });
 registerUsernameInput.addEventListener('input', checkUsernameAvailability);
 showPasswordToggle.addEventListener('change', () => {
   const type = showPasswordToggle.checked ? 'text' : 'password';
@@ -980,7 +1097,11 @@ document.querySelectorAll('.promotionChoices button').forEach((button) => {
 });
 
 const requestedAuth = location.hash === '#register' ? 'register' : location.hash === '#login' ? 'login' : null;
-if (token) {
+if (location.hash.startsWith('#reset=')) {
+  resetToken = location.hash.slice('#reset='.length);
+  history.replaceState(null, '', '/play');  // keep the token out of history/screenshots
+  showReset();
+} else if (token) {
   api('/api/me')
     .then((data) => {
       if (requestedAuth) return showAccountSwitch(data.user, requestedAuth);

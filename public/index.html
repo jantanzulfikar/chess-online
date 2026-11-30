@@ -40,6 +40,7 @@
             <label>Username <input id="usernameInput" maxlength="18" autocomplete="username" placeholder="jz"></label>
             <label>Password <input id="passwordInput" type="password" autocomplete="current-password" placeholder="password"></label>
             <button id="loginBtn" type="submit">Start Game</button>
+            <button id="showForgotBtn" class="linkBtn" type="button">Lupa password?</button>
             <button id="showRegisterBtn" class="secondary" type="button">Buat Player Baru</button>
             <p id="authError" class="error" role="alert"></p>
             <a class="authLink" href="/">← Lihat ranking &amp; cek player</a>
@@ -50,6 +51,8 @@
             <h2>Buat Akun</h2>
             <label>Username <input id="registerUsernameInput" maxlength="18" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="nama_player"></label>
             <p id="usernameHint" class="fieldHint">3–18 karakter: huruf, angka, atau _</p>
+            <label>Email <input id="registerEmailInput" type="email" maxlength="254" autocomplete="email" autocapitalize="none" spellcheck="false" placeholder="kamu@email.com"></label>
+            <p class="fieldHint">Dipakai untuk reset password kalau lupa. Tidak ditampilkan ke player lain.</p>
             <label>Asal Negara
               <select id="registerCountryInput" autocomplete="country-name">
                 <option value="ID">🇮🇩 Indonesia</option>
@@ -77,6 +80,27 @@
             <button id="showLoginBtn" class="secondary" type="button">Sudah punya akun? Login</button>
             <p id="registerError" class="error" role="alert"></p>
           </form>
+
+          <form id="forgotForm" class="authBox hidden" novalidate>
+            <p class="eyebrow">Lupa Password</p>
+            <h2>Reset Password</h2>
+            <p class="formIntro">Masukkan username atau email akunmu. Kami kirim link untuk membuat password baru.</p>
+            <label>Username atau Email <input id="forgotInput" maxlength="254" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="nama_player / kamu@email.com"></label>
+            <button id="forgotSubmitBtn" type="submit">Kirim Link Reset</button>
+            <button class="secondary backToLogin" type="button">Kembali Login</button>
+            <p id="forgotMessage" class="formMessage" role="status"></p>
+          </form>
+
+          <form id="resetForm" class="authBox hidden" novalidate>
+            <p class="eyebrow">Password Baru</p>
+            <h2>Buat Password</h2>
+            <p class="formIntro">Setelah disimpan, semua perangkat yang login dengan akun ini akan logout.</p>
+            <label>Password Baru <input id="resetPasswordInput" type="password" maxlength="72" autocomplete="new-password" placeholder="minimal 6 karakter"></label>
+            <label>Ulangi Password <input id="resetConfirmInput" type="password" maxlength="72" autocomplete="new-password" placeholder="ketik ulang password"></label>
+            <button id="resetSubmitBtn" type="submit">Simpan Password</button>
+            <button class="secondary backToLogin" type="button">Kembali Login</button>
+            <p id="resetError" class="error" role="alert"></p>
+          </form>
         </div>
       </section>
 
@@ -103,6 +127,16 @@
             <strong id="profileElo">-</strong>
           </div>
         </div>
+
+        <form id="emailPrompt" class="menuSection emailPrompt hidden" novalidate>
+          <span class="label">Amankan akunmu</span>
+          <p>Tambahkan email supaya bisa reset password kalau lupa.</p>
+          <div class="emailRow">
+            <input id="emailPromptInput" type="email" maxlength="254" autocomplete="email" placeholder="kamu@email.com">
+            <button id="emailPromptBtn" class="compact" type="submit">Simpan</button>
+          </div>
+          <p id="emailPromptMsg" class="fieldHint"></p>
+        </form>
 
         <div class="menuSection">
           <span class="label">Ranked 1v1</span>

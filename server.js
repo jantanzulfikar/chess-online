@@ -1,6 +1,11 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+
+// Load secrets (SMTP credentials etc.) from .env if present.
+const ENV_FILE = path.join(__dirname, '.env');
+if (fs.existsSync(ENV_FILE)) process.loadEnvFile(ENV_FILE);
+const nodemailer = require('nodemailer');
 const express = require('express');
 const http = require('http');
 const { Server } = require('socket.io');
@@ -19,6 +24,18 @@ const TIME_CONTROL_MS = 10 * 60 * 1000;
 const TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const USERNAME_RE = /^[a-z0-9_]{3,18}$/;
 const PUBLIC_DIR = path.join(__dirname, 'public');
+const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,24}$/;
+const RESET_TTL_MS = 30 * 60 * 1000;
+const APP_URL = (process.env.APP_URL || 'https://chess.bading.online').replace(/\/$/, '');
+
+const mailer = process.env.SMTP_HOST ? nodemailer.createTransport({
+  host: process.env.SMTP_HOST,
+  port: Number(process.env.SMTP_PORT || 587),
+  secure: Number(process.env.SMTP_PORT) === 465,
+  auth: process.env.SMTP_USER ? { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS } : undefined,
+}) : null;
+const MAIL_FROM = process.env.MAIL_FROM || 'Catur Wars <no-reply@bading.online>';
+if (!mailer) console.warn('[mail] SMTP_HOST belum diset - email reset password hanya dicatat di log server.');
 const COUNTRIES = new Set(['ID', 'MY', 'SG', 'PH', 'TH', 'VN', 'US', 'JP', 'KR', 'CN', 'IN', 'BR', 'GB', 'DE', 'FR', 'AU']);
 const BOT_LEVELS = new Set(['easy', 'medium', 'hard', 'master']);
 const PIECE_VALUES = { p: 100, n: 320, b: 330, r: 500, q: 900, k: 0 };
@@ -124,7 +141,7 @@ setInterval(() => {
 }, 10 * 60 * 1000).unref();
 
 function defaultDb() {
-  return { users: {}, tokens: {} };
+  return { users: {}, tokens: {}, resets: {} };
 }
 
 function loadDb() {
@@ -136,6 +153,7 @@ function loadDb() {
 }
 
 let db = loadDb();
+db.resets = db.resets || {};
 
 function saveDb() {
   fs.writeFileSync(DB_FILE, JSON.stringify(db, null, 2));
@@ -152,6 +170,45 @@ function publicUser(user) {
     draws: user.draws,
     games: user.games,
   };
+}
+
+function privateUser(user) {
+  return { ...publicUser(user), email: user.email || null };
+}
+
+function normalizeEmail(email) {
+  return String(email || '').trim().toLowerCase();
+}
+
+function validateEmail(raw) {
+  const email = normalizeEmail(raw);
+  if (!email) return { error: 'Email wajib diisi' };
+  if (email.length > 254 || !EMAIL_RE.test(email)) return { error: 'Format email tidak valid' };
+  return { email };
+}
+
+function findUserByEmail(email) {
+  return Object.values(db.users).find((user) => user.email === email) || null;
+}
+
+function maskEmail(email) {
+  const [name, domain] = String(email).split('@');
+  return name.slice(0, 2) + '***@' + domain;
+}
+
+async function sendMail({ to, subject, text, html }) {
+  if (!mailer) {
+    console.log('[mail:dev] to=' + to + ' subject=' + subject + '\n' + text);
+    return;
+  }
+  await mailer.sendMail({ from: MAIL_FROM, to, subject, text, html });
+}
+
+function revokeUserTokens(userId) {
+  for (const [token, entry] of Object.entries(db.tokens)) {
+    const owner = typeof entry === 'string' ? entry : entry.userId;
+    if (owner === userId) delete db.tokens[token];
+  }
 }
 
 function normalizeUsername(username) {
@@ -248,8 +305,14 @@ app.post('/api/register', (req, res) => {
 
   if (password.length < 6) return res.status(400).json({ error: 'Password minimal 6 karakter', field: 'password' });
   if (password.length > 72) return res.status(400).json({ error: 'Password maksimal 72 karakter', field: 'password' });
+  const checkedEmail = validateEmail(req.body.email);
+  if (checkedEmail.error) return res.status(400).json({ error: checkedEmail.error, field: 'email' });
+  const { email } = checkedEmail;
   if (findUserByUsername(username)) {
     return res.status(409).json({ error: 'Username sudah dipakai, coba yang lain', field: 'username' });
+  }
+  if (findUserByEmail(email)) {
+    return res.status(409).json({ error: 'Email sudah terdaftar. Pakai "Lupa password" kalau itu akunmu.', field: 'email' });
   }
 
   const id = crypto.randomUUID();
@@ -257,6 +320,7 @@ app.post('/api/register', (req, res) => {
   db.users[id] = {
     id,
     username,
+    email,
     country,
     salt,
     passwordHash: hash,
@@ -269,7 +333,7 @@ app.post('/api/register', (req, res) => {
   };
   const token = tokenFor(id);
   saveDb();
-  res.json({ token, user: publicUser(db.users[id]) });
+  res.json({ token, user: privateUser(db.users[id]) });
 });
 
 app.post('/api/login', (req, res) => {
@@ -286,7 +350,7 @@ app.post('/api/login', (req, res) => {
     rateLimited(limitKey, Infinity, 15 * 60 * 1000);
     return res.status(401).json({ error: 'Username atau password salah' });
   }
-  res.json({ token: tokenFor(user.id), user: publicUser(user) });
+  res.json({ token: tokenFor(user.id), user: privateUser(user) });
 });
 
 app.post('/api/logout', (req, res) => {
@@ -299,7 +363,87 @@ app.post('/api/logout', (req, res) => {
 });
 
 app.get('/api/me', requireAuth, (req, res) => {
-  res.json({ user: publicUser(req.user) });
+  res.json({ user: privateUser(req.user) });
+});
+
+// Existing players (registered before email existed) can attach an email.
+app.post('/api/me/email', requireAuth, (req, res) => {
+  const checked = validateEmail(req.body?.email);
+  if (checked.error) return res.status(400).json({ error: checked.error });
+  const owner = findUserByEmail(checked.email);
+  if (owner && owner.id !== req.user.id) return res.status(409).json({ error: 'Email sudah dipakai akun lain' });
+  req.user.email = checked.email;
+  saveDb();
+  res.json({ user: privateUser(req.user) });
+});
+
+app.post('/api/forgot-password', async (req, res) => {
+  const generic = { ok: true, message: 'Kalau akun dengan email itu ada, link reset password sudah dikirim. Cek inbox / folder spam.' };
+  if (rateLimited('forgot:' + req.ip, 5, 60 * 60 * 1000)) {
+    return res.status(429).json({ error: 'Terlalu banyak permintaan reset. Coba lagi nanti.' });
+  }
+  const identifier = String(req.body?.identifier || '').trim().toLowerCase();
+  if (!identifier) return res.status(400).json({ error: 'Isi username atau email' });
+  const user = identifier.includes('@') ? findUserByEmail(identifier) : findUserByUsername(normalizeUsername(identifier));
+  if (!user) return res.json(generic);
+  if (!user.email) {
+    return res.json({ ok: true, message: 'Akun ini belum punya email, jadi password tidak bisa direset lewat email. Hubungi admin.' });
+  }
+  if (rateLimited('forgot-user:' + user.id, 3, 60 * 60 * 1000)) return res.json(generic);
+
+  // One active reset link per user; only the hash is stored.
+  for (const [hash, entry] of Object.entries(db.resets)) {
+    if (entry.userId === user.id || Date.now() > entry.expiresAt) delete db.resets[hash];
+  }
+  const raw = crypto.randomBytes(32).toString('hex');
+  const hash = crypto.createHash('sha256').update(raw).digest('hex');
+  db.resets[hash] = { userId: user.id, expiresAt: Date.now() + RESET_TTL_MS };
+  saveDb();
+
+  const link = APP_URL + '/play#reset=' + raw;
+  try {
+    await sendMail({
+      to: user.email,
+      subject: 'Reset password Catur Wars',
+      text: 'Halo ' + user.username + ',\n\nKlik link ini untuk membuat password baru (berlaku 30 menit):\n' + link + '\n\nKalau kamu tidak meminta reset, abaikan email ini.\n\n- Catur Wars',
+      html: '<div style="font-family:Arial,sans-serif;max-width:480px;margin:auto;padding:24px;background:#131a26;color:#e7ecf3;border-radius:14px">'
+        + '<h2 style="margin:0 0 12px;color:#f5b942">Reset password</h2>'
+        + '<p>Halo <b>' + user.username + '</b>,</p>'
+        + '<p>Klik tombol di bawah untuk membuat password baru. Link berlaku <b>30 menit</b>.</p>'
+        + '<p style="margin:24px 0"><a href="' + link + '" style="background:#f5b942;color:#1b1304;padding:12px 20px;border-radius:10px;text-decoration:none;font-weight:bold">Buat password baru</a></p>'
+        + '<p style="color:#8a97aa;font-size:13px">Kalau kamu tidak meminta reset, abaikan email ini. Password kamu tidak akan berubah.</p></div>',
+    });
+    console.log('[mail] reset link dikirim ke ' + maskEmail(user.email));
+  } catch (error) {
+    console.error('[mail] gagal kirim:', error.message);
+    return res.status(502).json({ error: 'Gagal mengirim email. Coba lagi beberapa saat lagi.' });
+  }
+  res.json(generic);
+});
+
+app.post('/api/reset-password', (req, res) => {
+  if (rateLimited('reset:' + req.ip, 20, 60 * 60 * 1000)) {
+    return res.status(429).json({ error: 'Terlalu banyak percobaan. Coba lagi nanti.' });
+  }
+  const raw = String(req.body?.token || '');
+  const password = String(req.body?.password || '');
+  const hash = crypto.createHash('sha256').update(raw).digest('hex');
+  const entry = db.resets[hash];
+  if (!raw || !entry || Date.now() > entry.expiresAt || !db.users[entry.userId]) {
+    if (entry) { delete db.resets[hash]; saveDb(); }
+    return res.status(400).json({ error: 'Link reset tidak valid atau sudah kedaluwarsa. Minta link baru.' });
+  }
+  if (password.length < 6) return res.status(400).json({ error: 'Password minimal 6 karakter' });
+  if (password.length > 72) return res.status(400).json({ error: 'Password maksimal 72 karakter' });
+
+  const user = db.users[entry.userId];
+  const { salt, hash: passwordHash } = hashPassword(password);
+  user.salt = salt;
+  user.passwordHash = passwordHash;
+  delete db.resets[hash];
+  revokeUserTokens(user.id);  // log out every device
+  saveDb();
+  res.json({ token: tokenFor(user.id), user: privateUser(user) });
 });
 
 app.get('/api/username-available', (req, res) => {
@@ -872,7 +1016,7 @@ io.use((socket, next) => {
 
 io.on('connection', (socket) => {
   socketsByUser.set(socket.data.user.id, socket.id);
-  socket.emit('me', publicUser(socket.data.user));
+  socket.emit('me', privateUser(socket.data.user));
   socket.emit('leaderboard', leaderboardPayload());
   socket.emit('queueSize', queue.length);
   emitOnlineCount();

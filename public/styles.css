@@ -743,3 +743,26 @@ label {
 .sessionNotice small { flex-basis: 100%; color: var(--muted); font-size: 12px; }
 
 .moveList li.emptyNote { display: block; background: none; }
+
+/* --- password reset & email --- */
+button.linkBtn {
+  justify-self: end;
+  min-height: 0;
+  margin-top: -8px;
+  padding: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--cyan);
+  font-size: 13px;
+  font-weight: 700;
+}
+button.linkBtn:hover { text-decoration: underline; transform: none; filter: none; }
+.formIntro { color: var(--muted); font-size: 14px; margin-top: -6px; }
+.formMessage { min-height: 18px; font-size: 13px; font-weight: 600; color: var(--muted); }
+.formMessage[data-tone="good"] { color: var(--mint); }
+.formMessage[data-tone="bad"] { color: var(--red); }
+.emailPrompt { border-color: rgba(245, 185, 66, .35); background: rgba(245, 185, 66, .06); }
+.emailPrompt p { color: var(--muted); font-size: 13px; }
+.emailPrompt .fieldHint { margin: 0; min-height: 0; }
+.emailRow { display: grid; grid-template-columns: 1fr auto; gap: 6px; }
+.emailRow input { min-height: 36px; padding: 6px 10px; font-size: 13px; }
