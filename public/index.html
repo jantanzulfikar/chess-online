@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="theme-color" content="#5dbdff">
+    <meta name="theme-color" content="#0b0f17">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-title" content="Catur Wars">
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -13,7 +13,7 @@
     <link rel="apple-touch-icon" href="/icons/catur-wars.svg">
     <link rel="stylesheet" href="/styles.css">
   </head>
-  <body>
+  <body class="game">
     <main>
       <section class="authView" id="authView">
         <div class="authShell">
@@ -81,29 +81,34 @@
             <p class="eyebrow">Main Menu</p>
             <h1>War Room</h1>
           </div>
-          <div id="roleBadge" class="badge">Offline</div>
+          <div class="brandActions">
+            <div id="roleBadge" class="badge">Offline</div>
+            <button id="logoutBtn" class="ghost compact" type="button" title="Logout">Logout</button>
+          </div>
         </div>
 
         <div class="profile">
-          <div>
-            <span>Player</span>
+          <div class="profileMain">
+            <span class="label">Player</span>
             <strong id="profileName">-</strong>
           </div>
-          <div>
-            <span>ELO</span>
+          <div class="profileElo">
+            <span class="label">ELO</span>
             <strong id="profileElo">-</strong>
           </div>
-          <button id="logoutBtn" class="secondary compact" type="button">Logout</button>
         </div>
 
-        <div class="matchControls">
-          <button id="findMatchBtn" type="button">Find Match</button>
-          <button id="cancelMatchBtn" class="secondary compact" type="button">Cancel</button>
+        <div class="menuSection">
+          <span class="label">Ranked 1v1</span>
+          <div class="matchControls">
+            <button id="findMatchBtn" type="button">Find Match</button>
+            <button id="cancelMatchBtn" class="secondary" type="button">Cancel</button>
+          </div>
         </div>
 
-        <div class="botControls">
-          <span>Lawan Bot</span>
-          <div>
+        <div class="menuSection botControls">
+          <span class="label">Lawan Bot</span>
+          <div class="botGrid">
             <button class="secondary compact botBtn" data-level="easy" type="button">EZ</button>
             <button class="secondary compact botBtn" data-level="medium" type="button">Medium</button>
             <button class="secondary compact botBtn" data-level="hard" type="button">Hard</button>
@@ -111,8 +116,10 @@
           </div>
         </div>
 
-        <div class="status onlineStatus">
-          <div><span>Online Player</span><strong id="onlineText">0 player</strong></div>
+        <div class="onlineStatus">
+          <span class="liveDot" aria-hidden="true"></span>
+          <span class="label">Online</span>
+          <strong id="onlineText">0 player</strong>
         </div>
         <button id="resignBtn" class="danger" type="button">Resign</button>
         <div class="rematchBox hidden" id="rematchBox">
@@ -123,13 +130,13 @@
 
       <section class="boardWrap">
         <div id="blackCard" class="boardPlayer boardPlayerTop">
-          <div><span>Hitam</span><strong id="blackName">-</strong><b id="blackScore">- ELO</b></div>
+          <div class="seat"><strong id="blackName">Menunggu lawan</strong><b id="blackScore">Hitam</b></div>
           <div id="blackCaptured" class="capturedPieces" aria-label="Bidak putih yang dimakan hitam"></div>
           <em id="blackClock">10:00</em>
         </div>
         <div id="board" class="board" aria-label="Chess board"></div>
         <div id="whiteCard" class="boardPlayer boardPlayerBottom">
-          <div><span>Putih</span><strong id="whiteName">-</strong><b id="whiteScore">- ELO</b></div>
+          <div class="seat"><strong id="whiteName">Menunggu lawan</strong><b id="whiteScore">Putih</b></div>
           <div id="whiteCaptured" class="capturedPieces" aria-label="Bidak hitam yang dimakan putih"></div>
           <em id="whiteClock">10:00</em>
         </div>
@@ -141,7 +148,7 @@
             <h2>Battle Chat</h2>
             <span id="chatStatus">room only</span>
           </div>
-          <div id="chatList" class="chatList"></div>
+          <div id="chatList" class="chatList"><p class="emptyNote">Chat muncul saat match dimulai.</p></div>
           <form id="chatForm" class="chatForm">
             <input id="chatInput" maxlength="180" autocomplete="off" placeholder="Ketik pesan...">
             <button id="chatSendBtn" type="submit">Send</button>
@@ -153,13 +160,13 @@
             <h2>Moves</h2>
             <span id="roomLabel">no match</span>
           </div>
-          <ol id="moveList"></ol>
+          <ol id="moveList" class="moveList"><li class="emptyNote">Belum ada langkah.</li></ol>
         </div>
 
         <div class="sideCard leaderboardCard">
           <div class="movesHeader">
             <h2>Leaderboard</h2>
-            <span>Top 5</span>
+            <a href="/#ranking">Lihat semua</a>
           </div>
           <ol id="leaderboardList" class="leaderboard"></ol>
         </div>

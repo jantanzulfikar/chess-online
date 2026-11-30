@@ -84,9 +84,10 @@ const chatForm = document.querySelector('#chatForm');
 const chatInput = document.querySelector('#chatInput');
 const botButtons = document.querySelectorAll('.botBtn');
 
+const TEXT = '\uFE0E';
 const pieces = {
-  wp: '♙', wr: '♖', wn: '♘', wb: '♗', wq: '♕', wk: '♔',
-  bp: '♟', br: '♜', bn: '♞', bb: '♝', bq: '♛', bk: '♚',
+  wp: '♟' + TEXT, wr: '♜' + TEXT, wn: '♞' + TEXT, wb: '♝' + TEXT, wq: '♛' + TEXT, wk: '♚' + TEXT,
+  bp: '♟' + TEXT, br: '♜' + TEXT, bn: '♞' + TEXT, bb: '♝' + TEXT, bq: '♛' + TEXT, bk: '♚' + TEXT,
 };
 const initialBoard = [
   [{ color: 'b', type: 'r' }, { color: 'b', type: 'n' }, { color: 'b', type: 'b' }, { color: 'b', type: 'q' }, { color: 'b', type: 'k' }, { color: 'b', type: 'b' }, { color: 'b', type: 'n' }, { color: 'b', type: 'r' }],
@@ -100,7 +101,7 @@ const initialBoard = [
 ];
 const capturedSymbols = {
   w: { p: '♙', r: '♖', n: '♘', b: '♗', q: '♕' },
-  b: { p: '♟', r: '♜', n: '♞', b: '♝', q: '♛' },
+  b: { p: '♟' + TEXT, r: '♜', n: '♞', b: '♝', q: '♛' },
 };
 const countries = {
   ID: { flag: '🇮🇩', name: 'Indonesia' },
@@ -357,6 +358,10 @@ function logout() {
 	  onlineText.textContent = '0 player';
 	  whiteClock.textContent = '10:00';
 	  blackClock.textContent = '10:00';
+  whiteName.textContent = 'Menunggu lawan';
+  blackName.textContent = 'Menunggu lawan';
+  whiteScore.textContent = 'Putih';
+  blackScore.textContent = 'Hitam';
 	  whiteCard.classList.remove('activeClock', 'lowClock');
 	  blackCard.classList.remove('activeClock', 'lowClock');
 	  renderBoard();
@@ -586,8 +591,8 @@ function renderPanel() {
 	
 	  whiteName.innerHTML = playerBadge(state.players.w);
 	  blackName.innerHTML = playerBadge(state.players.b);
-	  whiteScore.textContent = playerMeta(state.players.w);
-	  blackScore.textContent = playerMeta(state.players.b);
+	  whiteScore.textContent = 'Putih · ' + playerMeta(state.players.w);
+	  blackScore.textContent = 'Hitam · ' + playerMeta(state.players.b);
 	  renderCapturedPieces();
 	  renderClocks();
 	
@@ -604,11 +609,21 @@ function renderPanel() {
 	  }
 
   moveList.innerHTML = '';
-  for (const token of state.history || []) {
+  const history = state.history || [];
+  if (!history.length) moveList.innerHTML = '<li class="emptyNote">Belum ada langkah.</li>';
+  for (let index = 0; index < history.length; index += 2) {
     const li = document.createElement('li');
-    li.textContent = token;
+    const num = document.createElement('span');
+    num.className = 'moveNo';
+    num.textContent = index / 2 + 1 + '.';
+    const white = document.createElement('span');
+    white.textContent = history[index];
+    const black = document.createElement('span');
+    black.textContent = history[index + 1] || '';
+    li.append(num, white, black);
     moveList.append(li);
   }
+  moveList.scrollTop = moveList.scrollHeight;
   renderChat();
   renderRematch();
 }
@@ -616,11 +631,12 @@ function renderPanel() {
 function renderChat() {
   chatStatus.textContent = state?.id || 'no match';
   chatList.innerHTML = '';
+  if (!(state?.chat || []).length) chatList.innerHTML = '<p class="emptyNote">Belum ada pesan. Sapa lawanmu!</p>';
   for (const message of state?.chat || []) {
     const row = document.createElement('div');
     row.className = 'chatMessage ' + (message.userId === me?.id ? 'mine' : 'theirs');
     const name = document.createElement('strong');
-    name.innerHTML = countryBadge(message.country) + '<span>' + (message.color === 'w' ? 'Putih' : message.color === 'b' ? 'Hitam' : 'Player') + ' - ' + message.username + ' / ' + countryName(message.country) + '</span>';
+    name.innerHTML = countryBadge(message.country) + '<span>' + message.username + '</span><em>' + (message.color === 'w' ? 'Putih' : message.color === 'b' ? 'Hitam' : 'Penonton') + '</em>';
     const text = document.createElement('p');
     text.textContent = message.text;
     row.append(name, text);
@@ -630,11 +646,11 @@ function renderChat() {
 }
 
 function playerMeta(player) {
-  return (player?.country || '??') + ' - ' + countryName(player?.country) + ' - ' + player.elo + ' ELO';
+  return player.elo + ' ELO · ' + countryName(player?.country);
 }
 
 function countryBadge(code) {
-  return '<span class="countryBadge"><span class="countryIcon">' + countryFlag(code) + '</span><span>' + (code || '??') + '</span></span>';
+  return '<span class="countryBadge" title="' + countryName(code) + '">' + countryFlag(code) + '</span>';
 }
 
 function countryFlag(code) {
@@ -654,7 +670,7 @@ function renderCapturedFor(element, color) {
   const captured = state?.captured?.[color] || [];
   element.classList.toggle('empty', captured.length === 0);
   if (captured.length === 0) {
-    element.textContent = 'Belum makan bidak';
+    element.textContent = '';
     return;
   }
   const enemyColor = color === 'w' ? 'b' : 'w';
@@ -730,7 +746,7 @@ function renderLeaderboard(players) {
     const tier = rankTier(player);
     const li = document.createElement('li');
     li.className = mark.className;
-    li.innerHTML = '<div class="leaderMain"><span class="leaderLogo">' + mark.icon + '</span><div><strong>' + player.username + '</strong><span>' + mark.label + ' - ' + tier.title + '</span></div></div><b>' + player.elo + ' ELO</b><span>' + player.wins + 'W ' + player.losses + 'L ' + player.draws + 'D</span>';
+    li.innerHTML = '<span class="leaderLogo">' + (index + 1) + '</span><div class="leaderMain"><strong>' + countryFlag(player.country) + ' ' + player.username + '</strong><span>' + tier.title + ' · ' + player.wins + 'W ' + player.losses + 'L ' + player.draws + 'D</span></div><b>' + player.elo + '</b>';
     leaderboardList.append(li);
   }
 }
