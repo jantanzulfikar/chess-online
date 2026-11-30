@@ -724,3 +724,22 @@ label {
 .profileElo strong { font-size: 22px; }
 
 .square.lastMove::before, .square.lastMoveFrom::before { background: rgba(245, 200, 80, .42); }
+
+/* --- logged-in notice on auth screen --- */
+.authShell { position: relative; }
+.sessionNotice {
+  grid-column: 1 / -1;
+  order: -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  padding: 14px 20px;
+  border-bottom: 1px solid rgba(76, 194, 255, .25);
+  background: rgba(76, 194, 255, .08);
+  font-size: 14px;
+}
+.sessionNotice b { color: var(--gold); }
+.sessionNotice small { flex-basis: 100%; color: var(--muted); font-size: 12px; }
+
+.moveList li.emptyNote { display: block; background: none; }

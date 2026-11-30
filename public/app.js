@@ -38,6 +38,10 @@ const showPasswordToggle = document.querySelector('#showPasswordToggle');
 const usernameHint = document.querySelector('#usernameHint');
 const createAccountBtn = document.querySelector('#createAccountBtn');
 const loginBtn = document.querySelector('#loginBtn');
+const sessionNotice = document.querySelector('#sessionNotice');
+const sessionUser = document.querySelector('#sessionUser');
+const sessionUserBtn = document.querySelector('#sessionUserBtn');
+const continueSessionBtn = document.querySelector('#continueSessionBtn');
 const showRegisterBtn = document.querySelector('#showRegisterBtn');
 const showLoginBtn = document.querySelector('#showLoginBtn');
 const authError = document.querySelector('#authError');
@@ -142,6 +146,11 @@ async function api(path, body) {
 }
 
 function saveSession(data) {
+  // Switching accounts: revoke the previous session so it doesn't linger.
+  if (token && token !== data.token) {
+    fetch('/api/logout', { method: 'POST', headers: { Authorization: 'Bearer ' + token } }).catch(() => {});
+  }
+  sessionNotice.classList.add('hidden');
   token = data.token;
   me = data.user;
   localStorage.setItem(tokenStorageKey, token);
@@ -970,9 +979,11 @@ document.querySelectorAll('.promotionChoices button').forEach((button) => {
   button.addEventListener('click', () => choosePromotion(button.dataset.piece));
 });
 
+const requestedAuth = location.hash === '#register' ? 'register' : location.hash === '#login' ? 'login' : null;
 if (token) {
   api('/api/me')
     .then((data) => {
+      if (requestedAuth) return showAccountSwitch(data.user, requestedAuth);
       me = data.user;
       connect();
     })
@@ -982,6 +993,25 @@ if (token) {
   logout();
   if (location.hash === '#register') showRegister();
 }
+
+// Logged-in user opened /play#register or /play#login (e.g. new tab from the
+// landing page): show the form instead of jumping into the active account.
+function showAccountSwitch(user, mode) {
+  me = user;
+  authView.classList.remove('hidden');
+  gameView.classList.add('hidden');
+  sessionUser.textContent = user.username;
+  sessionUserBtn.textContent = user.username;
+  sessionNotice.classList.remove('hidden');
+  if (mode === 'register') showRegister();
+  else showLogin();
+}
+
+continueSessionBtn.addEventListener('click', () => {
+  sessionNotice.classList.add('hidden');
+  history.replaceState(null, '', '/play');
+  connect();
+});
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
