@@ -26,6 +26,9 @@ const USERNAME_RE = /^[a-z0-9_]{3,18}$/;
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,24}$/;
 const RESET_TTL_MS = 30 * 60 * 1000;
+const CODE_TTL_MS = 10 * 60 * 1000;
+const CODE_RESEND_MS = 60 * 1000;
+const CODE_MAX_ATTEMPTS = 5;
 const APP_URL = (process.env.APP_URL || 'https://chess.bading.online').replace(/\/$/, '');
 
 const mailer = process.env.SMTP_HOST ? nodemailer.createTransport({
@@ -204,6 +207,78 @@ async function sendMail({ to, subject, text, html }) {
   await mailer.sendMail({ from: MAIL_FROM, to, subject, text, html });
 }
 
+// ---- Email verification codes (6 digits, in memory, hashed) ----
+// key = purpose + ':' + email  (purpose: 'register' | 'change:<userId>')
+const emailCodes = new Map();
+
+function codeHash(code) {
+  return crypto.createHash('sha256').update(String(code)).digest('hex');
+}
+
+function emailVerificationEnabled() {
+  return Boolean(mailer) || process.env.EMAIL_VERIFICATION === 'log';
+}
+
+async function issueEmailCode(purpose, email, username) {
+  const key = purpose + ':' + email;
+  const existing = emailCodes.get(key);
+  if (existing && Date.now() - existing.sentAt < CODE_RESEND_MS) {
+    const wait = Math.ceil((CODE_RESEND_MS - (Date.now() - existing.sentAt)) / 1000);
+    const error = new Error('Tunggu ' + wait + ' detik sebelum kirim ulang kode');
+    error.status = 429;
+    error.retryAfter = wait;
+    throw error;
+  }
+  const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+  emailCodes.set(key, { hash: codeHash(code), expiresAt: Date.now() + CODE_TTL_MS, sentAt: Date.now(), attempts: 0 });
+  try {
+    await sendMail({
+      to: email,
+      subject: code + ' adalah kode verifikasi Catur Wars',
+      text: 'Halo ' + username + ',\n\nKode verifikasi kamu: ' + code + '\n\nKode berlaku 10 menit. Jangan bagikan kode ini ke siapa pun.\n\n- Catur Wars',
+      html: '<div style="font-family:Arial,sans-serif;max-width:480px;margin:auto;padding:24px;background:#131a26;color:#e7ecf3;border-radius:14px">'
+        + '<h2 style="margin:0 0 12px;color:#f5b942">Kode verifikasi</h2>'
+        + '<p>Halo <b>' + username + '</b>, masukkan kode ini di Catur Wars:</p>'
+        + '<p style="margin:20px 0;font-size:34px;letter-spacing:10px;font-weight:bold;color:#f5b942">' + code + '</p>'
+        + '<p style="color:#8a97aa;font-size:13px">Kode berlaku 10 menit. Jangan bagikan kode ini ke siapa pun. Kalau kamu tidak merasa mendaftar, abaikan email ini.</p></div>',
+    });
+  } catch (error) {
+    emailCodes.delete(key);
+    console.error('[mail] gagal kirim kode:', error.message);
+    const failure = new Error('Gagal mengirim email. Cek alamat email atau coba lagi nanti.');
+    failure.status = 502;
+    throw failure;
+  }
+  console.log('[mail] kode ' + purpose.split(':')[0] + ' dikirim ke ' + maskEmail(email));
+}
+
+// Returns null when OK, otherwise an error message. Consumes the code on success.
+function checkEmailCode(purpose, email, code) {
+  const key = purpose + ':' + email;
+  const entry = emailCodes.get(key);
+  if (!entry || Date.now() > entry.expiresAt) {
+    emailCodes.delete(key);
+    return 'Kode sudah kedaluwarsa atau belum dikirim. Klik kirim ulang kode.';
+  }
+  if (entry.attempts >= CODE_MAX_ATTEMPTS) {
+    emailCodes.delete(key);
+    return 'Terlalu banyak kode salah. Minta kode baru.';
+  }
+  const candidate = codeHash(String(code || '').replace(/\D/g, ''));
+  if (!crypto.timingSafeEqual(Buffer.from(candidate, 'hex'), Buffer.from(entry.hash, 'hex'))) {
+    entry.attempts += 1;
+    const left = CODE_MAX_ATTEMPTS - entry.attempts;
+    return left > 0 ? 'Kode salah. Sisa ' + left + ' percobaan.' : 'Terlalu banyak kode salah. Minta kode baru.';
+  }
+  emailCodes.delete(key);
+  return null;
+}
+
+setInterval(() => {
+  const now = Date.now();
+  for (const [key, entry] of emailCodes) if (now > entry.expiresAt) emailCodes.delete(key);
+}, 5 * 60 * 1000).unref();
+
 function revokeUserTokens(userId) {
   for (const [token, entry] of Object.entries(db.tokens)) {
     const owner = typeof entry === 'string' ? entry : entry.userId;
@@ -293,26 +368,54 @@ function requireAuth(req, res, next) {
   next();
 }
 
+// Shared validation for both "send code" and final "register" steps.
+function validateRegistration(body) {
+  const checked = validateNewUsername(body?.username);
+  if (checked.error) return { status: 400, error: checked.error, field: 'username' };
+  const password = String(body?.password || '');
+  if (password.length < 6) return { status: 400, error: 'Password minimal 6 karakter', field: 'password' };
+  if (password.length > 72) return { status: 400, error: 'Password maksimal 72 karakter', field: 'password' };
+  const checkedEmail = validateEmail(body?.email);
+  if (checkedEmail.error) return { status: 400, error: checkedEmail.error, field: 'email' };
+  if (findUserByUsername(checked.username)) {
+    return { status: 409, error: 'Username sudah dipakai, coba yang lain', field: 'username' };
+  }
+  if (findUserByEmail(checkedEmail.email)) {
+    return { status: 409, error: 'Email sudah terdaftar. Pakai "Lupa password" kalau itu akunmu.', field: 'email' };
+  }
+  return { username: checked.username, email: checkedEmail.email, password, country: normalizeCountry(body?.country) };
+}
+
+app.get('/api/config', (req, res) => {
+  res.json({ emailVerification: emailVerificationEnabled() });
+});
+
+app.post('/api/register/send-code', async (req, res) => {
+  if (!emailVerificationEnabled()) return res.json({ ok: true, required: false });
+  const form = validateRegistration(req.body);
+  if (form.error) return res.status(form.status).json({ error: form.error, field: form.field });
+  if (rateLimited('code-ip:' + req.ip, 8, 60 * 60 * 1000) || rateLimited('code-mail:' + form.email, 5, 60 * 60 * 1000)) {
+    return res.status(429).json({ error: 'Terlalu banyak permintaan kode. Coba lagi dalam 1 jam.' });
+  }
+  try {
+    await issueEmailCode('register', form.email, form.username);
+  } catch (error) {
+    return res.status(error.status || 500).json({ error: error.message, retryAfter: error.retryAfter });
+  }
+  res.json({ ok: true, required: true, email: maskEmail(form.email), resendAfter: CODE_RESEND_MS / 1000 });
+});
+
 app.post('/api/register', (req, res) => {
-  if (rateLimited('register:' + req.ip, 10, 60 * 60 * 1000)) {
+  if (rateLimited('register:' + req.ip, 20, 60 * 60 * 1000)) {
     return res.status(429).json({ error: 'Terlalu banyak pendaftaran dari jaringan ini. Coba lagi nanti.' });
   }
-  const checked = validateNewUsername(req.body?.username);
-  if (checked.error) return res.status(400).json({ error: checked.error, field: 'username' });
-  const { username } = checked;
-  const country = normalizeCountry(req.body.country);
-  const password = String(req.body.password || '');
-
-  if (password.length < 6) return res.status(400).json({ error: 'Password minimal 6 karakter', field: 'password' });
-  if (password.length > 72) return res.status(400).json({ error: 'Password maksimal 72 karakter', field: 'password' });
-  const checkedEmail = validateEmail(req.body.email);
-  if (checkedEmail.error) return res.status(400).json({ error: checkedEmail.error, field: 'email' });
-  const { email } = checkedEmail;
-  if (findUserByUsername(username)) {
-    return res.status(409).json({ error: 'Username sudah dipakai, coba yang lain', field: 'username' });
-  }
-  if (findUserByEmail(email)) {
-    return res.status(409).json({ error: 'Email sudah terdaftar. Pakai "Lupa password" kalau itu akunmu.', field: 'email' });
+  const form = validateRegistration(req.body);
+  if (form.error) return res.status(form.status).json({ error: form.error, field: form.field });
+  const { username, email, password, country } = form;
+  const verified = emailVerificationEnabled();
+  if (verified) {
+    const codeError = checkEmailCode('register', email, req.body.code);
+    if (codeError) return res.status(400).json({ error: codeError, field: 'code' });
   }
 
   const id = crypto.randomUUID();
@@ -321,6 +424,7 @@ app.post('/api/register', (req, res) => {
     id,
     username,
     email,
+    emailVerified: verified,
     country,
     salt,
     passwordHash: hash,
@@ -367,12 +471,35 @@ app.get('/api/me', requireAuth, (req, res) => {
 });
 
 // Existing players (registered before email existed) can attach an email.
+app.post('/api/me/email/send-code', requireAuth, async (req, res) => {
+  if (!emailVerificationEnabled()) return res.json({ ok: true, required: false });
+  const checked = validateEmail(req.body?.email);
+  if (checked.error) return res.status(400).json({ error: checked.error });
+  const owner = findUserByEmail(checked.email);
+  if (owner && owner.id !== req.user.id) return res.status(409).json({ error: 'Email sudah dipakai akun lain' });
+  if (rateLimited('code-ip:' + req.ip, 8, 60 * 60 * 1000) || rateLimited('code-mail:' + checked.email, 5, 60 * 60 * 1000)) {
+    return res.status(429).json({ error: 'Terlalu banyak permintaan kode. Coba lagi dalam 1 jam.' });
+  }
+  try {
+    await issueEmailCode('change:' + req.user.id, checked.email, req.user.username);
+  } catch (error) {
+    return res.status(error.status || 500).json({ error: error.message, retryAfter: error.retryAfter });
+  }
+  res.json({ ok: true, required: true, email: maskEmail(checked.email), resendAfter: CODE_RESEND_MS / 1000 });
+});
+
 app.post('/api/me/email', requireAuth, (req, res) => {
   const checked = validateEmail(req.body?.email);
   if (checked.error) return res.status(400).json({ error: checked.error });
   const owner = findUserByEmail(checked.email);
   if (owner && owner.id !== req.user.id) return res.status(409).json({ error: 'Email sudah dipakai akun lain' });
+  const verified = emailVerificationEnabled();
+  if (verified) {
+    const codeError = checkEmailCode('change:' + req.user.id, checked.email, req.body?.code);
+    if (codeError) return res.status(400).json({ error: codeError, field: 'code' });
+  }
   req.user.email = checked.email;
+  req.user.emailVerified = verified;
   saveDb();
   res.json({ user: privateUser(req.user) });
 });

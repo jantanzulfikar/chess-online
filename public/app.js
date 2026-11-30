@@ -58,6 +58,99 @@ const emailPromptBtn = document.querySelector('#emailPromptBtn');
 const emailPromptMsg = document.querySelector('#emailPromptMsg');
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 let resetToken = '';
+let emailVerificationRequired = true;
+let resendTimer = null;
+const registerStep1 = document.querySelector('#registerStep1');
+const registerStep2 = document.querySelector('#registerStep2');
+const registerCodeInput = document.querySelector('#registerCodeInput');
+const codeEmailText = document.querySelector('#codeEmailText');
+const verifyCodeBtn = document.querySelector('#verifyCodeBtn');
+const resendCodeBtn = document.querySelector('#resendCodeBtn');
+const emailCodeRow = document.querySelector('#emailCodeRow');
+const emailCodeInput = document.querySelector('#emailCodeInput');
+const emailCodeBtn = document.querySelector('#emailCodeBtn');
+
+fetch('/api/config').then((response) => response.json()).then((config) => {
+  emailVerificationRequired = Boolean(config.emailVerification);
+  createAccountBtn.textContent = emailVerificationRequired ? 'Kirim Kode Verifikasi' : 'Create Player';
+  createAccountBtn.dataset.label = createAccountBtn.textContent;
+  emailPromptBtn.textContent = emailVerificationRequired ? 'Kirim Kode' : 'Simpan';
+  emailPromptBtn.dataset.label = emailPromptBtn.textContent;
+}).catch(() => {});
+
+function registerPayload() {
+  return {
+    username: registerUsernameInput.value.trim(),
+    email: registerEmailInput.value.trim(),
+    country: registerCountryInput.value,
+    password: registerPasswordInput.value,
+  };
+}
+
+function showRegisterStep(step) {
+  registerStep1.classList.toggle('hidden', step !== 1);
+  registerStep2.classList.toggle('hidden', step !== 2);
+  registerError.textContent = '';
+  if (step === 2) registerCodeInput.focus();
+}
+
+function startResendCountdown(seconds) {
+  clearInterval(resendTimer);
+  let left = seconds;
+  const tick = () => {
+    resendCodeBtn.disabled = left > 0;
+    resendCodeBtn.textContent = left > 0 ? 'Kirim ulang kode (' + left + 's)' : 'Kirim ulang kode';
+    if (left-- <= 0) clearInterval(resendTimer);
+  };
+  tick();
+  resendTimer = setInterval(tick, 1000);
+}
+
+async function sendRegisterCode(button) {
+  registerError.textContent = '';
+  setBusy(button, true, 'Mengirim kode...');
+  try {
+    const data = await api('/api/register/send-code', registerPayload());
+    if (!data.required) return completeRegistration();
+    codeEmailText.textContent = data.email;
+    registerCodeInput.value = '';
+    lastSubmittedCode = '';
+    showRegisterStep(2);
+    startResendCountdown(data.resendAfter || 60);
+  } catch (error) {
+    registerError.textContent = error.message;
+  } finally {
+    setBusy(button, false);
+  }
+}
+
+let lastSubmittedCode = '';
+async function completeRegistration() {
+  const code = registerCodeInput.value.replace(/\D/g, '');
+  if (verifyCodeBtn.disabled) return;  // a submit is already in flight
+  registerError.textContent = '';
+  if (emailVerificationRequired && code.length !== 6) {
+    registerError.textContent = 'Masukkan 6 digit kode dari email';
+    registerCodeInput.focus();
+    return;
+  }
+  setBusy(verifyCodeBtn, true, 'Memverifikasi...');
+  try {
+    const data = await api('/api/register', { ...registerPayload(), code });
+    registerPasswordInput.value = '';
+    registerConfirmInput.value = '';
+    registerCodeInput.value = '';
+    showRegisterStep(1);
+    saveSession(data);
+    connect();
+  } catch (error) {
+    registerError.textContent = error.message;
+    // Data problem (e.g. username just got taken) -> back to the form.
+    if (error.field && error.field !== 'code') showRegisterStep(1);
+  } finally {
+    setBusy(verifyCodeBtn, false);
+  }
+}
 const showRegisterBtn = document.querySelector('#showRegisterBtn');
 const showLoginBtn = document.querySelector('#showLoginBtn');
 const authError = document.querySelector('#authError');
@@ -157,7 +250,11 @@ async function api(path, body) {
   } catch {
     throw new Error('Server tidak merespons dengan benar. Coba lagi.');
   }
-  if (!response.ok) throw new Error(data.error || 'Request gagal');
+  if (!response.ok) {
+    const error = new Error(data.error || 'Request gagal');
+    error.field = data.field;
+    throw error;
+  }
   return data;
 }
 
@@ -259,23 +356,7 @@ async function registerAccount() {
     registerConfirmInput.focus();
     return;
   }
-  setBusy(createAccountBtn, true, 'Membuat akun...');
-  try {
-    const data = await api('/api/register', {
-      username: registerUsernameInput.value.trim(),
-      email: registerEmailInput.value.trim(),
-      country: registerCountryInput.value,
-      password: registerPasswordInput.value,
-    });
-    registerPasswordInput.value = '';
-    registerConfirmInput.value = '';
-    saveSession(data);
-    connect();
-  } catch (error) {
-    registerError.textContent = error.message;
-  } finally {
-    setBusy(createAccountBtn, false);
-  }
+  await sendRegisterCode(createAccountBtn);
 }
 
 function showAuthPanel(panel) {
@@ -288,6 +369,7 @@ function showAuthPanel(panel) {
 
 function showRegister() {
   showAuthPanel(registerForm);
+  showRegisterStep(1);
   registerUsernameInput.focus();
 }
 
@@ -357,6 +439,22 @@ async function submitReset() {
   }
 }
 
+async function verifyEmailCode() {
+  emailPromptMsg.textContent = '';
+  setBusy(emailCodeBtn, true, '...');
+  try {
+    const data = await api('/api/me/email', { email: emailPromptInput.value.trim(), code: emailCodeInput.value.replace(/\D/g, '') });
+    me = data.user;
+    emailCodeRow.classList.add('hidden');
+    renderEmailPrompt();
+  } catch (error) {
+    emailPromptMsg.textContent = error.message;
+    emailPromptMsg.dataset.tone = 'bad';
+  } finally {
+    setBusy(emailCodeBtn, false);
+  }
+}
+
 function renderEmailPrompt() {
   emailPrompt.classList.toggle('hidden', !me || Boolean(me.email));
 }
@@ -370,6 +468,15 @@ async function saveEmail() {
   }
   setBusy(emailPromptBtn, true, '...');
   try {
+    const sent = await api('/api/me/email/send-code', { email: emailPromptInput.value.trim() });
+    if (sent.required) {
+      emailCodeRow.classList.remove('hidden');
+      emailCodeInput.value = '';
+      emailCodeInput.focus();
+      emailPromptMsg.textContent = 'Kode dikirim ke ' + sent.email + '. Bisa kirim ulang setelah 60 detik.';
+      emailPromptMsg.dataset.tone = 'good';
+      return;
+    }
     const data = await api('/api/me/email', { email: emailPromptInput.value.trim() });
     me = data.user;
     renderEmailPrompt();
@@ -1056,6 +1163,20 @@ document.querySelectorAll('.backToLogin').forEach((button) => button.addEventLis
 forgotForm.addEventListener('submit', (event) => { event.preventDefault(); requestReset(); });
 resetForm.addEventListener('submit', (event) => { event.preventDefault(); submitReset(); });
 emailPrompt.addEventListener('submit', (event) => { event.preventDefault(); saveEmail(); });
+emailCodeBtn.addEventListener('click', verifyEmailCode);
+emailCodeInput.addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); verifyEmailCode(); } });
+verifyCodeBtn.addEventListener('click', completeRegistration);
+resendCodeBtn.addEventListener('click', () => sendRegisterCode(resendCodeBtn));
+document.querySelector('#editRegisterBtn').addEventListener('click', () => showRegisterStep(1));
+registerCodeInput.addEventListener('input', () => {
+  registerCodeInput.value = registerCodeInput.value.replace(/\D/g, '').slice(0, 6);
+  // Auto-submit once per distinct 6-digit code (avoids burning attempts twice).
+  if (registerCodeInput.value.length === 6 && registerCodeInput.value !== lastSubmittedCode) {
+    lastSubmittedCode = registerCodeInput.value;
+    completeRegistration();
+  }
+});
+registerCodeInput.addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); completeRegistration(); } });
 registerUsernameInput.addEventListener('input', checkUsernameAvailability);
 showPasswordToggle.addEventListener('change', () => {
   const type = showPasswordToggle.checked ? 'text' : 'password';

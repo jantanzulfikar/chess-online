@@ -766,3 +766,17 @@ button.linkBtn:hover { text-decoration: underline; transform: none; filter: none
 .emailPrompt .fieldHint { margin: 0; min-height: 0; }
 .emailRow { display: grid; grid-template-columns: 1fr auto; gap: 6px; }
 .emailRow input { min-height: 36px; padding: 6px 10px; font-size: 13px; }
+
+/* --- email verification code --- */
+.formStep { display: grid; gap: 14px; }
+.codeInput {
+  font-size: 28px;
+  font-weight: 800;
+  letter-spacing: .5em;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.codeInput.small { font-size: 15px; letter-spacing: .2em; }
+.codeActions { display: flex; justify-content: space-between; gap: 10px; }
+.codeActions .linkBtn { margin: 0; justify-self: auto; }
+.formIntro b { color: var(--gold); }

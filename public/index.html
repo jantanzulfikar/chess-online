@@ -49,6 +49,7 @@
           <form id="registerForm" class="authBox hidden" novalidate>
             <p class="eyebrow">New Challenger</p>
             <h2>Buat Akun</h2>
+            <div id="registerStep1" class="formStep">
             <label>Username <input id="registerUsernameInput" maxlength="18" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="nama_player"></label>
             <p id="usernameHint" class="fieldHint">3–18 karakter: huruf, angka, atau _</p>
             <label>Email <input id="registerEmailInput" type="email" maxlength="254" autocomplete="email" autocapitalize="none" spellcheck="false" placeholder="kamu@email.com"></label>
@@ -78,6 +79,17 @@
             <label class="checkRow"><input id="showPasswordToggle" type="checkbox"> Tampilkan password</label>
             <button id="createAccountBtn" type="submit">Create Player</button>
             <button id="showLoginBtn" class="secondary" type="button">Sudah punya akun? Login</button>
+            </div>
+
+            <div id="registerStep2" class="formStep hidden">
+              <p class="formIntro">Kode 6 digit sudah dikirim ke <b id="codeEmailText">-</b>. Cek inbox atau folder spam.</p>
+              <label>Kode Verifikasi <input id="registerCodeInput" class="codeInput" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="••••••"></label>
+              <button id="verifyCodeBtn" type="button">Verifikasi &amp; Buat Akun</button>
+              <div class="codeActions">
+                <button id="resendCodeBtn" class="linkBtn" type="button">Kirim ulang kode</button>
+                <button id="editRegisterBtn" class="linkBtn" type="button">← Ubah data / email</button>
+              </div>
+            </div>
             <p id="registerError" class="error" role="alert"></p>
           </form>
 
@@ -133,7 +145,11 @@
           <p>Tambahkan email supaya bisa reset password kalau lupa.</p>
           <div class="emailRow">
             <input id="emailPromptInput" type="email" maxlength="254" autocomplete="email" placeholder="kamu@email.com">
-            <button id="emailPromptBtn" class="compact" type="submit">Simpan</button>
+            <button id="emailPromptBtn" class="compact" type="submit">Kirim Kode</button>
+          </div>
+          <div id="emailCodeRow" class="emailRow hidden">
+            <input id="emailCodeInput" class="codeInput small" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="kode 6 digit">
+            <button id="emailCodeBtn" class="compact" type="button">Verifikasi</button>
           </div>
           <p id="emailPromptMsg" class="fieldHint"></p>
         </form>
